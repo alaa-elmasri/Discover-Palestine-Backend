@@ -1,0 +1,53 @@
+
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    /**
+     * Run the migrations.
+     */
+    public function up(): void
+    {
+        Schema::create('favorites', function (Blueprint $table) {
+
+            // Primary Key
+            $table->increments('id');
+
+            // Related User
+            $table->unsignedInteger('user_id');
+
+            // Related Content
+            $table->unsignedInteger('content_id');
+
+            // Date Added
+            $table->dateTime('created_at')->useCurrent();
+
+            // Foreign Keys
+            $table->foreign('user_id')
+                  ->references('id')
+                  ->on('users')
+                  ->cascadeOnDelete();
+
+            $table->foreign('content_id')
+                  ->references('id')
+                  ->on('contents')
+                  ->cascadeOnDelete();
+
+            // Prevent Duplicate Favorites
+            $table->unique(['user_id', 'content_id']);
+
+        });
+    }
+
+    /**
+     * Reverse the migrations.
+     */
+    public function down(): void
+    {
+        Schema::dropIfExists('favorites');
+    }
+};
