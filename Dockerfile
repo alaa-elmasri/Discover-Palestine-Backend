@@ -83,4 +83,4 @@ RUN chmod +x /usr/local/bin/entrypoint.sh \
 
 EXPOSE 80
 
-ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+ENTRYPOINT ["/bin/sh", "/usr/local/bin/entrypoint.sh"]
