@@ -1,29 +1,22 @@
 
-# ==========================================
 # Stage 1: Build frontend assets using Vite
-# ==========================================
 FROM node:22-alpine AS frontend
 
 WORKDIR /app
 
 COPY package.json package-lock.json ./
-
 RUN npm ci
 
 COPY . .
-
 RUN npm run build
 
 
-# ==========================================
 # Stage 2: Install Laravel dependencies
-# ==========================================
 FROM composer:2 AS vendor
 
 WORKDIR /app
 
 COPY composer.json composer.lock ./
-
 COPY . .
 
 RUN composer install \
@@ -34,14 +27,11 @@ RUN composer install \
     --optimize-autoloader
 
 
-# ==========================================
 # Stage 3: Production PHP + Apache
-# ==========================================
 FROM php:8.3-apache AS production
 
 ENV APACHE_DOCUMENT_ROOT=/var/www/html/public
 
-# Install system libraries and PHP extensions
 RUN apt-get update && apt-get install -y \
     libpq-dev \
     libicu-dev \
@@ -50,12 +40,12 @@ RUN apt-get update && apt-get install -y \
     libjpeg62-turbo-dev \
     libfreetype6-dev \
     libcurl4-openssl-dev \
+    libonig-dev \
     unzip \
     && docker-php-ext-configure gd \
         --with-freetype \
         --with-jpeg \
     && docker-php-ext-install -j"$(nproc)" \
-        pdo \
         pdo_pgsql \
         pdo_mysql \
         mbstring \
@@ -73,19 +63,12 @@ RUN apt-get update && apt-get install -y \
 
 WORKDIR /var/www/html
 
-# Copy Laravel application
 COPY . .
 
-# Copy Composer production dependencies
 COPY --from=vendor /app/vendor ./vendor
-
-# Copy built Vite assets
 COPY --from=frontend /app/public/build ./public/build
 
-# Configure Apache
 COPY docker/apache-vhost.conf /etc/apache2/sites-available/000-default.conf
-
-# Configure startup script
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 
 RUN chmod +x /usr/local/bin/entrypoint.sh \
@@ -95,9 +78,7 @@ RUN chmod +x /usr/local/bin/entrypoint.sh \
         storage/framework/views \
         storage/logs \
         bootstrap/cache \
-    && chown -R www-data:www-data \
-        storage \
-        bootstrap/cache \
+    && chown -R www-data:www-data storage bootstrap/cache \
     && chmod -R 775 storage bootstrap/cache
 
 EXPOSE 80
