@@ -18,4 +18,8 @@ chown -R www-data:www-data \
     /var/www/html/storage \
     /var/www/html/bootstrap/cache
 
+# Create the public storage symbolic link.
+php artisan storage:link || true
+
+# Start Apache in the foreground.
 exec apache2-foreground
