@@ -17,6 +17,9 @@ chown -R www-data:www-data \
     /var/www/html/storage \
     /var/www/html/bootstrap/cache
 
+# Run database migrations safely.
+php artisan migrate --force
+
 # Create the public storage symbolic link.
 php artisan storage:link || true
 
