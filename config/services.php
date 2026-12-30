@@ -6,12 +6,6 @@ return [
     |--------------------------------------------------------------------------
     | Third Party Services
     |--------------------------------------------------------------------------
-    |
-    | This file is for storing the credentials for third party services such
-    | as Resend, Postmark, AWS, and more. This file provides the de facto
-    | location for this type of information, allowing packages to have
-    | a conventional file to locate the various service credentials.
-    |
     */
 
     'postmark' => [
@@ -33,6 +27,47 @@ return [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),
             'channel' => env('SLACK_BOT_USER_DEFAULT_CHANNEL'),
         ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | MyMemory Translation
+    |--------------------------------------------------------------------------
+    */
+
+    'mymemory' => [
+        'base_url' => env(
+            'MYMEMORY_BASE_URL',
+            'https://api.mymemory.translated.net'
+        ),
+        'langpair' => 'ar|en',
+        'timeout' => 15,
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | OpenStreetMap Nominatim
+    |--------------------------------------------------------------------------
+    */
+
+    'nominatim' => [
+        'base_url' => env(
+            'NOMINATIM_BASE_URL',
+            'https://nominatim.openstreetmap.org'
+        ),
+
+        'user_agent' => env(
+            'NOMINATIM_USER_AGENT',
+            'DiscoverPalestine/1.0 (+https://discover-palestine-frontend.onrender.com)'
+        ),
+
+        'referer' => env(
+            'NOMINATIM_REFERER',
+            'https://discover-palestine-frontend.onrender.com'
+        ),
+
+        'countrycodes' => 'ps',
+        'timeout' => 15,
     ],
 
 ];

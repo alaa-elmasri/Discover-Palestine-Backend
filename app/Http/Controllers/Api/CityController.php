@@ -4,15 +4,20 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\City;
+use App\Services\CityGeocodingService;
+use App\Services\CityTranslationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use RuntimeException;
+use Throwable;
 
 class CityController extends Controller
 {
-    /**
-     * عرض المدن المنشورة للزوار.
-     */
     public function index(): JsonResponse
     {
         $cities = City::where('status', 'published')
@@ -23,35 +28,22 @@ class CityController extends Controller
             'success' => true,
             'message' => 'تم جلب المدن الفلسطينية بنجاح.',
             'data' => $cities,
-        ], 200);
+        ]);
     }
 
-    /**
-     * عرض تفاصيل مدينة منشورة باستخدام الرابط المختصر.
-     */
     public function show(string $slug): JsonResponse
     {
         $city = City::where('slug', $slug)
             ->where('status', 'published')
-            ->first();
-
-        if (!$city) {
-            return response()->json([
-                'success' => false,
-                'message' => 'المدينة غير موجودة.',
-            ], 404);
-        }
+            ->firstOrFail();
 
         return response()->json([
             'success' => true,
             'message' => 'تم جلب بيانات المدينة بنجاح.',
             'data' => $city,
-        ], 200);
+        ]);
     }
 
-    /**
-     * عرض جميع المدن للمدير، بما فيها المسودات.
-     */
     public function adminIndex(): JsonResponse
     {
         $cities = City::latest()->get();
@@ -60,112 +52,280 @@ class CityController extends Controller
             'success' => true,
             'message' => 'تم جلب المدن بنجاح.',
             'data' => $cities,
-        ], 200);
+        ]);
     }
 
-    /**
-     * إضافة مدينة جديدة.
-     */
-    public function store(Request $request): JsonResponse
-    {
+    public function store(
+        Request $request,
+        CityTranslationService $translator,
+        CityGeocodingService $geocoder
+    ): JsonResponse {
         $validated = $request->validate([
             'name_ar' => ['required', 'string', 'max:150'],
-            'name_en' => ['required', 'string', 'max:150'],
-            'slug' => ['required', 'string', 'max:180', 'alpha_dash', 'unique:cities,slug'],
             'region' => ['required', 'string', 'max:150'],
             'short_description' => ['required', 'string'],
             'description' => ['required', 'string'],
             'image' => ['required', 'url', 'max:5000'],
-            'map_url' => ['required', 'url', 'max:5000'],
             'status' => ['required', Rule::in(['draft', 'published'])],
-            'latitude' => ['nullable', 'numeric', 'between:-90,90'],
-            'longitude' => ['nullable', 'numeric', 'between:-180,180'],
-        ], [
-            'name_ar.required' => 'اسم المدينة بالعربية مطلوب.',
-            'name_en.required' => 'اسم المدينة بالإنجليزية مطلوب.',
-            'slug.required' => 'الرابط المختصر مطلوب.',
-            'slug.unique' => 'هذا الرابط المختصر مستخدم لمدينة أخرى.',
-            'slug.alpha_dash' => 'الرابط المختصر يجب أن يحتوي على حروف وأرقام وشرطات فقط.',
-            'region.required' => 'المنطقة مطلوبة.',
-            'short_description.required' => 'الوصف المختصر مطلوب.',
-            'description.required' => 'الوصف الكامل مطلوب.',
-            'image.required' => 'رابط الصورة مطلوب.',
-            'image.url' => 'رابط الصورة غير صالح.',
-            'map_url.required' => 'رابط الخريطة مطلوب.',
-            'map_url.url' => 'رابط الخريطة غير صالح.',
-            'status.required' => 'حالة النشر مطلوبة.',
         ]);
 
-        $city = City::create($validated);
+        try {
+            $translations = $translator->translateCity($validated);
 
-        return response()->json([
-            'success' => true,
-            'message' => 'تمت إضافة المدينة بنجاح.',
-            'data' => $city,
-        ], 201);
+            $englishName = trim($translations['name_en'] ?? '');
+
+            if ($englishName === '') {
+                throw new RuntimeException(
+                    'تعذرت ترجمة اسم المدينة إلى الإنجليزية.'
+                );
+            }
+
+            $slug = $this->generateUniqueSlug($englishName);
+
+            $location = $geocoder->findCoordinates(
+                $validated['name_ar'],
+                $validated['region']
+            );
+
+            $latitude = $location['latitude'] ?? null;
+            $longitude = $location['longitude'] ?? null;
+
+            $mapUrl = $location
+                ? $this->generateMapUrl($latitude, $longitude)
+                : $this->generateMapSearchUrl(
+                    $validated['name_ar'],
+                    $validated['region']
+                );
+
+            $city = DB::transaction(function () use (
+                $validated,
+                $translations,
+                $slug,
+                $latitude,
+                $longitude,
+                $mapUrl
+            ) {
+                return City::create(array_merge(
+                    $validated,
+                    $translations,
+                    [
+                        'slug' => $slug,
+                        'latitude' => $latitude,
+                        'longitude' => $longitude,
+                        'map_url' => $mapUrl,
+                    ]
+                ));
+            });
+
+            return response()->json([
+                'success' => true,
+                'message' => 'تمت إضافة المدينة وترجمة بياناتها بنجاح.',
+                'data' => $city,
+            ], 201);
+
+        } catch (RuntimeException $exception) {
+            Log::warning('City creation validation failed.', [
+                'name' => $validated['name_ar'],
+                'error' => $exception->getMessage(),
+            ]);
+
+            throw ValidationException::withMessages([
+                'city' => [$exception->getMessage()],
+            ]);
+
+        } catch (Throwable $exception) {
+            Log::error('City creation failed.', [
+                'name' => $validated['name_ar'],
+                'error' => $exception->getMessage(),
+            ]);
+
+            throw $exception;
+        }
     }
 
-    /**
-     * تعديل بيانات مدينة.
-     */
-    public function update(Request $request, int $id): JsonResponse
-    {
+    public function update(
+        Request $request,
+        int $id,
+        CityTranslationService $translator,
+        CityGeocodingService $geocoder
+    ): JsonResponse {
         $city = City::findOrFail($id);
 
         $validated = $request->validate([
             'name_ar' => ['required', 'string', 'max:150'],
-            'name_en' => ['required', 'string', 'max:150'],
-            'slug' => [
-                'required',
-                'string',
-                'max:180',
-                'alpha_dash',
-                Rule::unique('cities', 'slug')->ignore($city->id),
-            ],
             'region' => ['required', 'string', 'max:150'],
             'short_description' => ['required', 'string'],
             'description' => ['required', 'string'],
             'image' => ['required', 'url', 'max:5000'],
-            'map_url' => ['required', 'url', 'max:5000'],
             'status' => ['required', Rule::in(['draft', 'published'])],
-            'latitude' => ['nullable', 'numeric', 'between:-90,90'],
-            'longitude' => ['nullable', 'numeric', 'between:-180,180'],
-        ], [
-            'name_ar.required' => 'اسم المدينة بالعربية مطلوب.',
-            'name_en.required' => 'اسم المدينة بالإنجليزية مطلوب.',
-            'slug.required' => 'الرابط المختصر مطلوب.',
-            'slug.unique' => 'هذا الرابط المختصر مستخدم لمدينة أخرى.',
-            'slug.alpha_dash' => 'الرابط المختصر يجب أن يحتوي على حروف وأرقام وشرطات فقط.',
-            'region.required' => 'المنطقة مطلوبة.',
-            'short_description.required' => 'الوصف المختصر مطلوب.',
-            'description.required' => 'الوصف الكامل مطلوب.',
-            'image.required' => 'رابط الصورة مطلوب.',
-            'image.url' => 'رابط الصورة غير صالح.',
-            'map_url.required' => 'رابط الخريطة مطلوب.',
-            'map_url.url' => 'رابط الخريطة غير صالح.',
-            'status.required' => 'حالة النشر مطلوبة.',
         ]);
 
-        $city->update($validated);
+        try {
+            $translations = [];
 
-        return response()->json([
-            'success' => true,
-            'message' => 'تم تعديل بيانات المدينة بنجاح.',
-            'data' => $city->fresh(),
-        ], 200);
+            $translationFields = [
+                'name_ar' => 'name_en',
+                'region' => 'region_en',
+                'short_description' => 'short_description_en',
+                'description' => 'description_en',
+            ];
+
+            foreach ($translationFields as $arabicField => $englishField) {
+                $arabicUnchanged =
+                    $validated[$arabicField] === $city->{$arabicField};
+
+                $existingTranslation = $city->{$englishField};
+
+                $hasExistingTranslation =
+                    is_string($existingTranslation) &&
+                    trim($existingTranslation) !== '';
+
+                if ($arabicUnchanged && $hasExistingTranslation) {
+                    $translations[$englishField] = $existingTranslation;
+                } else {
+                    $translations[$englishField] = $translator->translate(
+                        $validated[$arabicField]
+                    );
+                }
+
+                if (
+                    !is_string($translations[$englishField]) ||
+                    trim($translations[$englishField]) === ''
+                ) {
+                    throw new RuntimeException(
+                        'تعذرت ترجمة الحقل: ' . $arabicField
+                    );
+                }
+            }
+
+            // تحديد ما إذا كان اسم المدينة أو منطقتها قد تغير.
+            $locationChanged =
+                $validated['name_ar'] !== $city->name_ar ||
+                $validated['region'] !== $city->region;
+
+            // الاحتفاظ بالإحداثيات والرابط الحاليين افتراضيًا.
+            $latitude = $city->latitude;
+            $longitude = $city->longitude;
+            $mapUrl = $city->map_url;
+
+            // إعادة تحديد الموقع فقط عند تغيير الاسم أو المنطقة.
+            if ($locationChanged) {
+                $location = $geocoder->findCoordinates(
+                    $validated['name_ar'],
+                    $validated['region']
+                );
+
+                // إذا نجح التحديد، نعتمد الإحداثيات الجديدة.
+                // إذا فشل، نحتفظ بالإحداثيات القديمة.
+                if ($location) {
+                    $latitude = $location['latitude'];
+                    $longitude = $location['longitude'];
+
+                    $mapUrl = $this->generateMapUrl(
+                        $latitude,
+                        $longitude
+                    );
+                } elseif (!$mapUrl) {
+                    $mapUrl = $this->generateMapSearchUrl(
+                        $validated['name_ar'],
+                        $validated['region']
+                    );
+                }
+            }
+
+            DB::transaction(function () use (
+                $city,
+                $validated,
+                $translations,
+                $latitude,
+                $longitude,
+                $mapUrl
+            ) {
+                $city->update(array_merge(
+                    $validated,
+                    $translations,
+                    [
+                        'latitude' => $latitude,
+                        'longitude' => $longitude,
+                        'map_url' => $mapUrl,
+                    ]
+                ));
+            });
+
+            return response()->json([
+                'success' => true,
+                'message' => 'تم تعديل بيانات المدينة بنجاح.',
+                'data' => $city->fresh(),
+            ]);
+
+        } catch (RuntimeException $exception) {
+            Log::warning('City update validation failed.', [
+                'city_id' => $id,
+                'error' => $exception->getMessage(),
+            ]);
+
+            throw ValidationException::withMessages([
+                'city' => [$exception->getMessage()],
+            ]);
+
+        } catch (Throwable $exception) {
+            Log::error('City update failed.', [
+                'city_id' => $id,
+                'error' => $exception->getMessage(),
+            ]);
+
+            throw $exception;
+        }
     }
 
-    /**
-     * حذف مدينة.
-     */
     public function destroy(int $id): JsonResponse
     {
         $city = City::findOrFail($id);
+
         $city->delete();
 
         return response()->json([
             'success' => true,
             'message' => 'تم حذف المدينة بنجاح.',
-        ], 200);
+        ]);
+    }
+
+    private function generateUniqueSlug(string $name): string
+    {
+        $baseSlug = Str::slug($name);
+
+        if ($baseSlug === '') {
+            throw new RuntimeException(
+                'تعذر إنشاء الرابط المختصر من الاسم الإنجليزي.'
+            );
+        }
+
+        $slug = $baseSlug;
+        $counter = 1;
+
+        while (City::where('slug', $slug)->exists()) {
+            $counter++;
+            $slug = $baseSlug . '-' . $counter;
+        }
+
+        return $slug;
+    }
+
+    private function generateMapUrl(
+        float $latitude,
+        float $longitude
+    ): string {
+        return 'https://www.google.com/maps/search/?api=1&query='
+            . $latitude . ',' . $longitude;
+    }
+
+    private function generateMapSearchUrl(
+        string $name,
+        string $region
+    ): string {
+        $query = trim($name . ' ' . $region . ' Palestine');
+
+        return 'https://www.google.com/maps/search/?api=1&query='
+            . urlencode($query);
     }
 }
