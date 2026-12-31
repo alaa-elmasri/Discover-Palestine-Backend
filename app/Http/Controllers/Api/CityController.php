@@ -171,31 +171,39 @@ class CityController extends Controller
             ];
 
             foreach ($translationFields as $arabicField => $englishField) {
-                $arabicUnchanged =
-                    $validated[$arabicField] === $city->{$arabicField};
+                $arabicChanged =
+                    $validated[$arabicField] !== $city->{$arabicField};
 
-                $existingTranslation = $city->{$englishField};
+                // إذا لم يتغير النص العربي، لا نستدعي خدمة الترجمة.
+                // نحتفظ بالترجمة الحالية إذا كانت موجودة.
+                if (!$arabicChanged) {
+                    $existingTranslation = $city->{$englishField};
 
-                $hasExistingTranslation =
-                    is_string($existingTranslation) &&
-                    trim($existingTranslation) !== '';
+                    if (
+                        is_string($existingTranslation) &&
+                        trim($existingTranslation) !== ''
+                    ) {
+                        $translations[$englishField] = $existingTranslation;
+                    }
 
-                if ($arabicUnchanged && $hasExistingTranslation) {
-                    $translations[$englishField] = $existingTranslation;
-                } else {
-                    $translations[$englishField] = $translator->translate(
-                        $validated[$arabicField]
-                    );
+                    continue;
                 }
 
+                // نترجم الحقل العربي الذي تغير فقط.
+                $translatedText = $translator->translate(
+                    $validated[$arabicField]
+                );
+
                 if (
-                    !is_string($translations[$englishField]) ||
-                    trim($translations[$englishField]) === ''
+                    !is_string($translatedText) ||
+                    trim($translatedText) === ''
                 ) {
                     throw new RuntimeException(
                         'تعذرت ترجمة الحقل: ' . $arabicField
                     );
                 }
+
+                $translations[$englishField] = $translatedText;
             }
 
             // تحديد ما إذا كان اسم المدينة أو منطقتها قد تغير.
