@@ -27,6 +27,29 @@ class CityController extends Controller
     }
 
     /**
+     * عرض تفاصيل مدينة منشورة باستخدام الرابط المختصر.
+     */
+    public function show(string $slug): JsonResponse
+    {
+        $city = City::where('slug', $slug)
+            ->where('status', 'published')
+            ->first();
+
+        if (!$city) {
+            return response()->json([
+                'success' => false,
+                'message' => 'المدينة غير موجودة.',
+            ], 404);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'تم جلب بيانات المدينة بنجاح.',
+            'data' => $city,
+        ], 200);
+    }
+
+    /**
      * عرض جميع المدن للمدير، بما فيها المسودات.
      */
     public function adminIndex(): JsonResponse

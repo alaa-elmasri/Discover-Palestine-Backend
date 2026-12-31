@@ -28,6 +28,7 @@ Route::post('/login', [AuthController::class, 'login']);
 */
 
 Route::get('/cities', [CityController::class, 'index']);
+Route::get('/cities/{slug}', [CityController::class, 'show']);
 Route::get('/foods', [ContentController::class, 'foods']);
 Route::get('/landmarks', [ContentController::class, 'landmarks']);
 Route::get('/clothing', [ContentController::class, 'clothing']);
